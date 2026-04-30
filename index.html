@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>3D Transforms — Three.js</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Space+Grotesk:wght@300;600&display=swap');
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:      #0a0a0f;
+      --panel:   #111118;
+      --border:  #2a2a3a;
+      --accent:  #00e5ff;
+      --text:    #e8e8f0;
+      --muted:   #5a5a7a;
+      --code:    #a8ff78;
+      --rx: #ff5555;
+      --ry: #55ff55;
+      --rz: #5599ff;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Space Grotesk', sans-serif;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      /* FIX: prevent body from ever overflowing — the stretch was caused
+         by canvas CSS width:100%/height:100% fighting the body scroll */
+      overflow: hidden;
+    }
+
+    /* ── Header ── */
+    header {
+      flex-shrink: 0;
+      padding: 14px 28px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .badge {
+      background: var(--accent); color: #000;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px; font-weight: 700;
+      padding: 3px 8px; border-radius: 3px; letter-spacing: 1px;
+    }
+    header h1 { font-size: 15px; font-weight: 600; letter-spacing: -.3px; }
+    .header-right {
+      margin-left: auto;
+      display: flex; align-items: center; gap: 16px;
+    }
+    .header-right span {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px; color: var(--muted);
+    }
+
+    /* ── Main layout ── */
+    main {
+      flex: 1;
+      display: grid;
+      /* canvas takes remaining space; panel is fixed 360px */
+      grid-template-columns: 1fr 360px;
+      min-height: 0; /* critical — stops grid child from bloating */
+    }
+
+    /* ── Canvas area ──
+       THE STRETCH FIX: give the wrapper explicit height via grid,
+       and DON'T use width/height 100% on the canvas element itself.
+       Three.js renderer.setSize() handles the actual canvas pixels. */
+    #canvas-wrap {
+      position: relative;
+      background: radial-gradient(ellipse at 50% 40%, #0d1a2a 0%, #0a0a0f 70%);
+      border-right: 1px solid var(--border);
+      overflow: hidden; /* clip any renderer bleed */
+    }
+    /* canvas element — let Three.js control size, NOT CSS */
+    #three-canvas {
+      display: block;
+      position: absolute;
+      top: 0; left: 0;
+    }
+
+    /* floating overlay labels */
+    .overlay {
+      position: absolute; top: 14px; left: 14px;
+      display: flex; flex-direction: column; gap: 4px;
+      pointer-events: none;
+    }
+    .chip {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px; padding: 2px 7px; border-radius: 3px;
+    }
+    .chip-x { color: var(--rx); background: rgba(255,85,85,.08); border: 1px solid rgba(255,85,85,.2); }
+    .chip-y { color: var(--ry); background: rgba(85,255,85,.08); border: 1px solid rgba(85,255,85,.2); }
+    .chip-z { color: var(--rz); background: rgba(85,153,255,.08); border: 1px solid rgba(85,153,255,.2); }
+
+    /* active transform badge (top-right of canvas) */
+    #active-badge {
+      position: absolute; top: 14px; right: 14px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px; padding: 4px 10px;
+      border-radius: 4px; pointer-events: none;
+      background: rgba(0,229,255,.1); border: 1px solid rgba(0,229,255,.25);
+      color: var(--accent); letter-spacing: .5px;
+    }
+
+    /* ── Side panel ── */
+    aside {
+      display: flex; flex-direction: column;
+      overflow-y: auto; min-height: 0;
+    }
+
+    /* ── Tab bar ── */
+    .tab-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .tab {
+      padding: 12px 8px;
+      text-align: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px; cursor: pointer;
+      color: var(--muted);
+      border-bottom: 2px solid transparent;
+      transition: color .15s, border-color .15s;
+      user-select: none;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+    /* ── Tab panels ── */
+    .tab-panel { display: none; padding: 20px; flex-direction: column; gap: 0; }
+    .tab-panel.active { display: flex; }
+
+    section.ctrl-section { margin-bottom: 20px; }
+    section.ctrl-section h2 {
+      font-size: 10px; font-weight: 700;
+      letter-spacing: 1.5px; color: var(--muted);
+      text-transform: uppercase; margin-bottom: 14px;
+    }
+
+    /* ── Slider rows ── */
+    .control-row {
+      display: flex; align-items: center; gap: 8px;
+      margin-bottom: 12px;
+    }
+    .axis-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .dot-x { background: var(--rx); }
+    .dot-y { background: var(--ry); }
+    .dot-z { background: var(--rz); }
+    .dot-u { background: var(--accent); }
+
+    .ctrl-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px; color: var(--text); width: 24px;
+    }
+
+    input[type=range] {
+      flex: 1; -webkit-appearance: none;
+      height: 3px; border-radius: 2px;
+      outline: none; cursor: pointer;
+      background: var(--border);
+    }
+    /* coloured fill via inline style set by JS */
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 13px; height: 13px; border-radius: 50%;
+      background: var(--text);
+      box-shadow: 0 0 0 2px #0a0a0f, 0 0 0 3px var(--border);
+    }
+
+    .val {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px; color: var(--accent);
+      width: 44px; text-align: right; flex-shrink: 0;
+    }
+
+    /* ── Toggles ── */
+    .toggle-row {
+      display: flex; align-items: center;
+      justify-content: space-between; margin-bottom: 10px;
+    }
+    .toggle-label { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text); }
+    .toggle { position: relative; width: 36px; height: 19px; }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .sl {
+      position: absolute; inset: 0;
+      background: var(--border); border-radius: 10px;
+      cursor: pointer; transition: background .2s;
+    }
+    .sl::before {
+      content: ''; position: absolute;
+      width: 13px; height: 13px; left: 3px; top: 3px;
+      background: #fff; border-radius: 50%; transition: transform .2s;
+    }
+    .toggle input:checked + .sl { background: var(--accent); }
+    .toggle input:checked + .sl::before { transform: translateX(17px); }
+
+    /* ── Reset button ── */
+    .reset-btn {
+      width: 100%; padding: 9px;
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px; border-radius: 6px;
+      cursor: pointer; transition: border-color .2s, color .2s;
+      margin-top: 6px;
+    }
+    .reset-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* ── Matrix ── */
+    .matrix-wrap { padding: 20px; border-top: 1px solid var(--border); flex-shrink: 0; }
+    .matrix-wrap h2 {
+      font-size: 10px; font-weight: 700; letter-spacing: 1.5px;
+      color: var(--muted); text-transform: uppercase; margin-bottom: 10px;
+    }
+    .matrix-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px;
+    }
+    .mc {
+      font-family: 'JetBrains Mono', monospace; font-size: 9px;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 3px; padding: 5px 3px; text-align: center; color: var(--code);
+    }
+    .mc.dim { color: var(--muted); }
+    /* highlight changed cells */
+    .mc.hi { border-color: var(--accent); color: #fff; }
+
+    /* ── Info cards ── */
+    .info-card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 7px; padding: 13px; margin-bottom: 10px;
+    }
+    .info-card h3 { font-size: 11px; font-weight: 600; color: var(--accent); margin-bottom: 5px; }
+    .info-card p { font-size: 11px; line-height: 1.75; color: #8888aa; }
+    code { font-family: 'JetBrains Mono', monospace; color: var(--code); font-size: 10px; }
+
+    /* ── Footer ── */
+    footer {
+      flex-shrink: 0;
+      padding: 10px 28px;
+      border-top: 1px solid var(--border);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 9px; color: var(--muted);
+      display: flex; justify-content: space-between;
+    }
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="badge">THREE.JS</div>
+  <h1>3D Transformations</h1>
+  <div class="header-right">
+    <span>Rotation · Translation · Scaling · <span style="color: #00e5ff; font-weight: 700;">Made by Kshitij Manjhi</span></span>
+  </div>
+</header>
+
+<main>
+  <!-- ── Canvas ── -->
+  <div id="canvas-wrap">
+    <canvas id="three-canvas"></canvas>
+
+    <div class="overlay">
+      <div class="chip chip-x">X — Red axis</div>
+      <div class="chip chip-y">Y — Green axis</div>
+      <div class="chip chip-z">Z — Blue axis</div>
+    </div>
+
+    <div id="active-badge">ROTATION</div>
+  </div>
+
+  <!-- ── Side panel ── -->
+  <aside>
+
+    <!-- Tab bar -->
+    <div class="tab-bar">
+      <div class="tab active" data-tab="rotation">⟳ Rotation</div>
+      <div class="tab" data-tab="translation">↔ Translation</div>
+      <div class="tab" data-tab="scaling">⤢ Scaling</div>
+    </div>
+
+    <!-- ── ROTATION TAB ── -->
+    <div class="tab-panel active" id="tab-rotation">
+      <section class="ctrl-section">
+        <h2>Rotate around axis</h2>
+
+        <div class="control-row">
+          <div class="axis-dot dot-x"></div>
+          <span class="ctrl-label">X</span>
+          <input type="range" id="rx" min="-180" max="180" value="0" data-color="#ff5555">
+          <span class="val" id="rx-val">0°</span>
+        </div>
+        <div class="control-row">
+          <div class="axis-dot dot-y"></div>
+          <span class="ctrl-label">Y</span>
+          <input type="range" id="ry" min="-180" max="180" value="0" data-color="#55ff55">
+          <span class="val" id="ry-val">0°</span>
+        </div>
+        <div class="control-row">
+          <div class="axis-dot dot-z"></div>
+          <span class="ctrl-label">Z</span>
+          <input type="range" id="rz" min="-180" max="180" value="0" data-color="#5599ff">
+          <span class="val" id="rz-val">0°</span>
+        </div>
+
+        <div class="toggle-row" style="margin-top:14px">
+          <span class="toggle-label">Auto-spin</span>
+          <label class="toggle"><input type="checkbox" id="auto-spin" checked><span class="sl"></span></label>
+        </div>
+        <button class="reset-btn" id="reset-r">⟳ Reset rotation</button>
+      </section>
+
+      <section class="ctrl-section">
+        <h2>View options</h2>
+        <div class="toggle-row">
+          <span class="toggle-label">Wireframe</span>
+          <label class="toggle"><input type="checkbox" id="wireframe"><span class="sl"></span></label>
+        </div>
+        <div class="toggle-row">
+          <span class="toggle-label">Show axes</span>
+          <label class="toggle"><input type="checkbox" id="show-axes" checked><span class="sl"></span></label>
+        </div>
+        <div class="toggle-row">
+          <span class="toggle-label">Show grid</span>
+          <label class="toggle"><input type="checkbox" id="show-grid" checked><span class="sl"></span></label>
+        </div>
+      </section>
+
+      <div class="info-card">
+        <h3>What is rotation?</h3>
+        <p>Spin the object around X, Y, or Z axis. Uses a <em>rotation matrix</em> — each vertex gets multiplied to find its new position.</p>
+      </div>
+      <div class="info-card">
+        <h3>Three.js code</h3>
+        <p><code>cube.rotation.x = angleInRadians;<br>cube.rotation.y = angleInRadians;</code></p>
+      </div>
+    </div>
+
+    <!-- ── TRANSLATION TAB ── -->
+    <div class="tab-panel" id="tab-translation">
+      <section class="ctrl-section">
+        <h2>Move along axis</h2>
+
+        <div class="control-row">
+          <div class="axis-dot dot-x"></div>
+          <span class="ctrl-label">X</span>
+          <input type="range" id="tx" min="-3" max="3" step="0.05" value="0" data-color="#ff5555">
+          <span class="val" id="tx-val">0.00</span>
+        </div>
+        <div class="control-row">
+          <div class="axis-dot dot-y"></div>
+          <span class="ctrl-label">Y</span>
+          <input type="range" id="ty" min="-3" max="3" step="0.05" value="0" data-color="#55ff55">
+          <span class="val" id="ty-val">0.00</span>
+        </div>
+        <div class="control-row">
+          <div class="axis-dot dot-z"></div>
+          <span class="ctrl-label">Z</span>
+          <input type="range" id="tz" min="-3" max="3" step="0.05" value="0" data-color="#5599ff">
+          <span class="val" id="tz-val">0.00</span>
+        </div>
+
+        <button class="reset-btn" id="reset-t">⟳ Reset position</button>
+      </section>
+
+      <div class="info-card">
+        <h3>What is translation?</h3>
+        <p>Move the object to a new position in 3D space. Every vertex is shifted by the same (x, y, z) offset. In the matrix, translation lives in the <em>last column</em>.</p>
+      </div>
+      <div class="info-card">
+        <h3>Three.js code</h3>
+        <p><code>cube.position.x = 1.5;<br>cube.position.y = -0.5;<br>cube.position.z = 2.0;</code></p>
+      </div>
+      <div class="info-card">
+        <h3>In the 4×4 matrix</h3>
+        <p>See the last column of the matrix below — those 3 numbers (rows 1–3) are your X, Y, Z translation values!</p>
+      </div>
+    </div>
+
+    <!-- ── SCALING TAB ── -->
+    <div class="tab-panel" id="tab-scaling">
+      <section class="ctrl-section">
+        <h2>Scale along axis</h2>
+
+        <div class="control-row">
+          <div class="axis-dot dot-x"></div>
+          <span class="ctrl-label">X</span>
+          <input type="range" id="sx" min="0.1" max="3" step="0.05" value="1" data-color="#ff5555">
+          <span class="val" id="sx-val">1.00×</span>
+        </div>
+        <div class="control-row">
+          <div class="axis-dot dot-y"></div>
+          <span class="ctrl-label">Y</span>
+          <input type="range" id="sy" min="0.1" max="3" step="0.05" value="1" data-color="#55ff55">
+          <span class="val" id="sy-val">1.00×</span>
+        </div>
+        <div class="control-row">
+          <div class="axis-dot dot-z"></div>
+          <span class="ctrl-label">Z</span>
+          <input type="range" id="sz" min="0.1" max="3" step="0.05" value="1" data-color="#5599ff">
+          <span class="val" id="sz-val">1.00×</span>
+        </div>
+
+        <div class="control-row" style="margin-top:6px">
+          <div class="axis-dot dot-u"></div>
+          <span class="ctrl-label" style="width:60px;color:var(--accent)">Uniform</span>
+          <input type="range" id="su" min="0.1" max="3" step="0.05" value="1" data-color="#00e5ff">
+          <span class="val" id="su-val">1.00×</span>
+        </div>
+
+        <button class="reset-btn" id="reset-s">⟳ Reset scale</button>
+      </section>
+
+      <div class="info-card">
+        <h3>What is scaling?</h3>
+        <p>Stretch or shrink the object. Each vertex coordinate gets multiplied by the scale factor. Scale X only → squash/stretch horizontally. Scale all equally → uniform resize.</p>
+      </div>
+      <div class="info-card">
+        <h3>Three.js code</h3>
+        <p><code>cube.scale.x = 2.0; // double width<br>cube.scale.y = 0.5; // half height<br>cube.scale.set(2,2,2); // uniform</code></p>
+      </div>
+      <div class="info-card">
+        <h3>In the 4×4 matrix</h3>
+        <p>Scale values appear on the <em>diagonal</em> of the matrix (top-left 3×3 block), multiplied with the rotation values.</p>
+      </div>
+    </div>
+
+    <!-- Matrix (always visible at bottom) -->
+    <div class="matrix-wrap">
+      <h2>Transform Matrix (4×4) — live</h2>
+      <div class="matrix-grid" id="matrix"></div>
+    </div>
+
+  </aside>
+</main>
+
+<footer>
+  <span>Built with <a href="https://threejs.org" target="_blank">Three.js r128</a> — MIT open source</span>
+  <span>21CSE255T Computer Graphics And Animation · 3D Transformations · <span style="color: #00e5ff; font-weight: 700;">Kshitij Manjhi (RA2412707010016)</span></span>
+</footer>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+//  THREE.JS SCENE SETUP
+// ═══════════════════════════════════════════════════════════
+
+const canvas = document.getElementById('three-canvas');
+const wrap   = document.getElementById('canvas-wrap');
+
+// ── Renderer ──────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // cap at 2× — prevents blowout on HiDPI
+renderer.shadowMap.enabled = true;
+
+// ── Scene ─────────────────────────────────────────────────
+const scene = new THREE.Scene();
+
+// ── Camera ────────────────────────────────────────────────
+// aspect = 1 placeholder; resize() fixes it immediately
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+camera.position.set(3.5, 2.5, 5);
+camera.lookAt(0, 0, 0);
+
+// ── Lights ────────────────────────────────────────────────
+scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+dirLight.position.set(5, 8, 5);
+scene.add(dirLight);
+
+const bluePoint = new THREE.PointLight(0x00e5ff, 0.5, 20);
+bluePoint.position.set(-4, 2, 3);
+scene.add(bluePoint);
+
+// ── Cube ──────────────────────────────────────────────────
+const geo = new THREE.BoxGeometry(1.6, 1.6, 1.6);
+
+const faceMats = [
+  new THREE.MeshPhongMaterial({ color: 0xe05252 }),
+  new THREE.MeshPhongMaterial({ color: 0x5288e0 }),
+  new THREE.MeshPhongMaterial({ color: 0x52c25a }),
+  new THREE.MeshPhongMaterial({ color: 0xe0c252 }),
+  new THREE.MeshPhongMaterial({ color: 0xc252e0 }),
+  new THREE.MeshPhongMaterial({ color: 0x52e0c2 }),
+];
+
+const cube = new THREE.Mesh(geo, faceMats);
+cube.castShadow = true;
+scene.add(cube);
+
+// Wireframe overlay (child of cube so it inherits transforms)
+const wireMat = new THREE.MeshBasicMaterial({
+  color: 0xffffff, wireframe: true, transparent: true, opacity: 0.18
+});
+const wireOverlay = new THREE.Mesh(geo, wireMat);
+wireOverlay.visible = false;
+cube.add(wireOverlay);
+
+// ── Axes & Grid ───────────────────────────────────────────
+const axesHelper = new THREE.AxesHelper(3);
+scene.add(axesHelper);
+
+const gridHelper = new THREE.GridHelper(10, 20, 0x222232, 0x181828);
+gridHelper.position.y = -1.5;
+scene.add(gridHelper);
+
+// ═══════════════════════════════════════════════════════════
+//  RESIZE — THE STRETCH FIX
+//  Problem before: canvas had CSS width/height:100% which let
+//  the browser scale the canvas element independently from the
+//  renderer's internal pixel buffer → distortion.
+//  Fix: renderer.setSize() sets BOTH the canvas pixel buffer
+//  AND the CSS pixel dimensions in sync. No extra CSS needed.
+// ═══════════════════════════════════════════════════════════
+function resize() {
+  // Use the wrapper's actual pixel dimensions
+  const w = wrap.clientWidth;
+  const h = wrap.clientHeight;
+  renderer.setSize(w, h);           // sets canvas width/height attrs
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize(); // run once on load
+
+// ═══════════════════════════════════════════════════════════
+//  TABS
+// ═══════════════════════════════════════════════════════════
+const tabs      = document.querySelectorAll('.tab');
+const panels    = document.querySelectorAll('.tab-panel');
+const badge     = document.getElementById('active-badge');
+const badgeMap  = { rotation: 'ROTATION', translation: 'TRANSLATION', scaling: 'SCALING' };
+
+tabs.forEach(tab => {
+  tab.addEventListener('click', () => {
+    tabs.forEach(t => t.classList.remove('active'));
+    panels.forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+    badge.textContent = badgeMap[tab.dataset.tab];
+  });
+});
+
+// ═══════════════════════════════════════════════════════════
+//  SLIDER HELPERS
+// ═══════════════════════════════════════════════════════════
+function setTrack(input) {
+  const pct = ((+input.value - +input.min) / (+input.max - +input.min)) * 100;
+  const col = input.dataset.color || '#00e5ff';
+  input.style.background =
+    `linear-gradient(to right, ${col} ${pct}%, #2a2a3a ${pct}%)`;
+}
+
+document.querySelectorAll('input[type=range]').forEach(s => {
+  setTrack(s);
+  s.addEventListener('input', () => setTrack(s));
+});
+
+// ═══════════════════════════════════════════════════════════
+//  ROTATION CONTROLS
+// ═══════════════════════════════════════════════════════════
+const DEG = Math.PI / 180;
+const rxS = document.getElementById('rx');
+const ryS = document.getElementById('ry');
+const rzS = document.getElementById('rz');
+const rxV = document.getElementById('rx-val');
+const ryV = document.getElementById('ry-val');
+const rzV = document.getElementById('rz-val');
+const autoSpin = document.getElementById('auto-spin');
+
+function applyRotation() {
+  cube.rotation.x = +rxS.value * DEG;
+  cube.rotation.y = +ryS.value * DEG;
+  cube.rotation.z = +rzS.value * DEG;
+  rxV.textContent = Math.round(rxS.value) + '°';
+  ryV.textContent = Math.round(ryS.value) + '°';
+  rzV.textContent = Math.round(rzS.value) + '°';
+}
+
+[rxS, ryS, rzS].forEach(s => s.addEventListener('input', () => {
+  autoSpin.checked = false;
+  applyRotation();
+}));
+
+document.getElementById('reset-r').addEventListener('click', () => {
+  rxS.value = ryS.value = rzS.value = 0;
+  [rxS, ryS, rzS].forEach(setTrack);
+  applyRotation();
+});
+
+// ═══════════════════════════════════════════════════════════
+//  TRANSLATION CONTROLS
+// ═══════════════════════════════════════════════════════════
+const txS = document.getElementById('tx');
+const tyS = document.getElementById('ty');
+const tzS = document.getElementById('tz');
+const txV = document.getElementById('tx-val');
+const tyV = document.getElementById('ty-val');
+const tzV = document.getElementById('tz-val');
+
+function applyTranslation() {
+  cube.position.x = +txS.value;
+  cube.position.y = +tyS.value;
+  cube.position.z = +tzS.value;
+  txV.textContent = (+txS.value).toFixed(2);
+  tyV.textContent = (+tyS.value).toFixed(2);
+  tzV.textContent = (+tzS.value).toFixed(2);
+}
+
+[txS, tyS, tzS].forEach(s => s.addEventListener('input', applyTranslation));
+
+document.getElementById('reset-t').addEventListener('click', () => {
+  txS.value = tyS.value = tzS.value = 0;
+  [txS, tyS, tzS].forEach(setTrack);
+  applyTranslation();
+});
+
+// ═══════════════════════════════════════════════════════════
+//  SCALING CONTROLS
+// ═══════════════════════════════════════════════════════════
+const sxS = document.getElementById('sx');
+const syS = document.getElementById('sy');
+const szS = document.getElementById('sz');
+const suS = document.getElementById('su'); // uniform
+const sxV = document.getElementById('sx-val');
+const syV = document.getElementById('sy-val');
+const szV = document.getElementById('sz-val');
+const suV = document.getElementById('su-val');
+
+function applyScale() {
+  cube.scale.x = +sxS.value;
+  cube.scale.y = +syS.value;
+  cube.scale.z = +szS.value;
+  sxV.textContent = (+sxS.value).toFixed(2) + '×';
+  syV.textContent = (+syS.value).toFixed(2) + '×';
+  szV.textContent = (+szS.value).toFixed(2) + '×';
+}
+
+[sxS, syS, szS].forEach(s => s.addEventListener('input', applyScale));
+
+// Uniform slider — sets all 3 axes equally
+suS.addEventListener('input', () => {
+  sxS.value = syS.value = szS.value = suS.value;
+  suV.textContent = (+suS.value).toFixed(2) + '×';
+  [sxS, syS, szS].forEach(setTrack);
+  applyScale();
+});
+
+document.getElementById('reset-s').addEventListener('click', () => {
+  sxS.value = syS.value = szS.value = suS.value = 1;
+  [sxS, syS, szS, suS].forEach(setTrack);
+  suV.textContent = '1.00×';
+  applyScale();
+});
+
+// ═══════════════════════════════════════════════════════════
+//  VIEW TOGGLES
+// ═══════════════════════════════════════════════════════════
+document.getElementById('wireframe').addEventListener('change', e => {
+  wireOverlay.visible = e.target.checked;
+  faceMats.forEach(m => m.wireframe = e.target.checked);
+});
+document.getElementById('show-axes').addEventListener('change', e => {
+  axesHelper.visible = e.target.checked;
+});
+document.getElementById('show-grid').addEventListener('change', e => {
+  gridHelper.visible = e.target.checked;
+});
+
+// ═══════════════════════════════════════════════════════════
+//  MATRIX DISPLAY
+// ═══════════════════════════════════════════════════════════
+const matGrid = document.getElementById('matrix');
+let prevCells = [];
+
+function updateMatrix() {
+  cube.updateMatrixWorld(true);
+  const m = cube.matrixWorld.elements; // column-major
+  // Convert to row-major for display
+  const rows = [
+    [m[0],  m[4],  m[8],  m[12]],
+    [m[1],  m[5],  m[9],  m[13]],
+    [m[2],  m[6],  m[10], m[14]],
+    [m[3],  m[7],  m[11], m[15]],
+  ];
+  const flat = rows.flat();
+
+  if (matGrid.children.length === 0) {
+    // First build
+    flat.forEach(v => {
+      const cell = document.createElement('div');
+      cell.className = 'mc';
+      cell.textContent = v.toFixed(2);
+      matGrid.appendChild(cell);
+    });
+  } else {
+    // Update only changed cells
+    flat.forEach((v, i) => {
+      const cell = matGrid.children[i];
+      const str = v.toFixed(2);
+      if (cell.textContent !== str) {
+        cell.textContent = str;
+        cell.className = 'mc hi';
+        setTimeout(() => { cell.className = 'mc' + (Math.abs(v) < 0.001 ? ' dim' : ''); }, 300);
+      } else {
+        cell.className = 'mc' + (Math.abs(v) < 0.001 ? ' dim' : '');
+      }
+    });
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  ANIMATION LOOP
+// ═══════════════════════════════════════════════════════════
+let last = 0;
+
+function animate(time) {
+  requestAnimationFrame(animate);
+
+  if (autoSpin.checked) {
+    const dt = Math.min((time - last) / 1000, 0.05); // clamp to avoid jump on tab switch
+    cube.rotation.y += dt * 0.6;
+    cube.rotation.x += dt * 0.2;
+
+    // Sync sliders to current rotation
+    const rx = ((cube.rotation.x / DEG) % 360 + 360) % 360 - 180;
+    const ry = ((cube.rotation.y / DEG) % 360 + 360) % 360 - 180;
+    rxS.value = rx; ryS.value = ry;
+    rxV.textContent = Math.round(rx) + '°';
+    ryV.textContent = Math.round(ry) + '°';
+    setTrack(rxS); setTrack(ryS);
+  }
+
+  last = time;
+  updateMatrix();
+  renderer.render(scene, camera);
+}
+
+animate(0);
+</script>
+</body>
+</html>
